@@ -1,11 +1,22 @@
 import React from 'react';
 import { SavedReflection } from '../types';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 
 interface ReflectionListModalProps {
   reflections: SavedReflection[];
   onClose: () => void;
   onRemove: (id: string) => void;
 }
+
+const markdownComponents = {
+  p: ({node, ...props}: any) => <p className="text-amber-50 italic leading-relaxed text-sm font-medium font-serif mb-2 last:mb-0" {...props} />,
+  ul: ({node, ...props}: any) => <ul className="list-disc list-inside mb-2 space-y-1 text-amber-50 text-sm" {...props} />,
+  ol: ({node, ...props}: any) => <ol className="list-decimal list-inside mb-2 space-y-1 text-amber-50 text-sm" {...props} />,
+  li: ({node, ...props}: any) => <li className="" {...props} />,
+  strong: ({node, ...props}: any) => <strong className="font-bold text-amber-100" {...props} />,
+  em: ({node, ...props}: any) => <em className="italic text-indigo-200" {...props} />,
+};
 
 export const ReflectionListModal: React.FC<ReflectionListModalProps> = ({ reflections, onClose, onRemove }) => {
   return (
@@ -37,12 +48,19 @@ export const ReflectionListModal: React.FC<ReflectionListModalProps> = ({ reflec
               <div key={item.id} className="glass-card p-5 rounded-2xl relative group hover:bg-white/5 transition-all duration-300 border border-white/5">
                 <i className="fas fa-quote-left absolute top-4 left-4 text-white/5 text-2xl z-0"></i>
                 <div className="relative z-10 pl-2">
-                  <p className="text-amber-50 italic leading-relaxed text-sm font-medium font-serif">"{item.text}"</p>
+                  <div className="text-amber-50 italic leading-relaxed text-sm font-medium font-serif">
+                    <ReactMarkdown
+                      remarkPlugins={[remarkGfm]}
+                      components={markdownComponents}
+                    >
+                      {item.text}
+                    </ReactMarkdown>
+                  </div>
                   <div className="mt-3 pt-3 border-t border-white/5 flex justify-between items-center">
                      <span className="text-[10px] text-amber-100/50 bg-white/5 px-2 py-1 rounded-md border border-white/5">
                        {new Date(item.date).toLocaleDateString()}
                      </span>
-                     <button 
+                     <button
                       onClick={() => onRemove(item.id)}
                       className="text-slate-500 hover:text-rose-400 transition-colors p-1.5 rounded-full hover:bg-rose-500/10"
                       title="Delete"
