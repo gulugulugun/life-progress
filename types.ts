@@ -27,6 +27,19 @@ export interface SavedReflection {
   date: string;
 }
 
+export interface ChatSession {
+  id: string;
+  title: string;
+  messages: ChatMessage[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChatMessage {
+  role: 'user' | 'ai';
+  text: string;
+}
+
 export enum ViewMode {
   DASHBOARD = 'DASHBOARD',
   GRID = 'GRID',

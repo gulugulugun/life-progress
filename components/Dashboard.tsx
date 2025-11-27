@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { LifeStats, NoteMap, SavedReflection } from '../types';
+import { LifeStats, NoteMap, SavedReflection, ChatSession, ChatMessage } from '../types';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
-import { chatWithGemini, ChatMessage, generateDailySummary } from '../services/geminiService';
+import { chatWithGemini, generateDailySummary } from '../services/geminiService';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
@@ -59,15 +59,76 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [currentTime, setCurrentTime] = useState(new Date());
   const [todayProgress, setTodayProgress] = useState(0);
 
-  // Chat State
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  // Chat State - Multi-session support
+  const [chatSessions, setChatSessions] = useState<ChatSession[]>([]);
+  const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
   const [chatInput, setChatInput] = useState('');
   const [isChatLoading, setIsChatLoading] = useState(false);
+  const [showSessionList, setShowSessionList] = useState(false);
   const chatContainerRef = useRef<HTMLDivElement>(null);
+
+  // Get current session messages
+  const currentSession = chatSessions.find(s => s.id === currentSessionId);
+  const chatMessages = currentSession?.messages || [];
 
   // Speech Recognition State
   const [isListening, setIsListening] = useState(false);
   const recognitionRef = useRef<any>(null);
+
+  // Load chat sessions from localStorage on mount
+  useEffect(() => {
+    const savedSessions = localStorage.getItem('chatSessions');
+    if (savedSessions) {
+      try {
+        const sessions = JSON.parse(savedSessions) as ChatSession[];
+        if (sessions.length > 0) {
+          setChatSessions(sessions);
+          setCurrentSessionId(sessions[0].id);
+        } else {
+          // Create first session if none exist
+          const newSession: ChatSession = {
+            id: Date.now().toString(),
+            title: `Chat ${new Date().toLocaleDateString()}`,
+            messages: [],
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString()
+          };
+          setChatSessions([newSession]);
+          setCurrentSessionId(newSession.id);
+        }
+      } catch (e) {
+        console.error('Failed to load chat sessions:', e);
+        // Create first session on error
+        const newSession: ChatSession = {
+          id: Date.now().toString(),
+          title: `Chat ${new Date().toLocaleDateString()}`,
+          messages: [],
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        };
+        setChatSessions([newSession]);
+        setCurrentSessionId(newSession.id);
+      }
+    } else {
+      // Create first session if none exist
+      const newSession: ChatSession = {
+        id: Date.now().toString(),
+        title: `Chat ${new Date().toLocaleDateString()}`,
+        messages: [],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      };
+      setChatSessions([newSession]);
+      setCurrentSessionId(newSession.id);
+    }
+  }, []);
+
+  // Save chat sessions to localStorage whenever they change
+  useEffect(() => {
+    if (chatSessions.length > 0) {
+      localStorage.setItem('chatSessions', JSON.stringify(chatSessions));
+    }
+  }, [chatSessions]);
 
   useEffect(() => {
     const updateTime = () => {
@@ -83,6 +144,48 @@ export const Dashboard: React.FC<DashboardProps> = ({
     const timer = setInterval(updateTime, 1000);
     return () => clearInterval(timer);
   }, []);
+
+  // Chat session management functions
+  const createNewSession = () => {
+    const newSession: ChatSession = {
+      id: Date.now().toString(),
+      title: `Chat ${new Date().toLocaleDateString()}`,
+      messages: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+    setChatSessions(prev => [newSession, ...prev]);
+    setCurrentSessionId(newSession.id);
+    return newSession.id;
+  };
+
+  const updateSessionMessages = (sessionId: string, messages: ChatMessage[]) => {
+    setChatSessions(prev => prev.map(session => {
+      if (session.id === sessionId) {
+        const firstUserMessage = messages.find(m => m.role === 'user');
+        const title = firstUserMessage?.text.slice(0, 20) || `Chat ${new Date(session.createdAt).toLocaleDateString()}`;
+        return {
+          ...session,
+          messages,
+          title,
+          updatedAt: new Date().toISOString()
+        };
+      }
+      return session;
+    }));
+  };
+
+  const deleteSession = (sessionId: string) => {
+    if (window.confirm('Are you sure you want to delete this conversation?')) {
+      setChatSessions(prev => {
+        const filtered = prev.filter(s => s.id !== sessionId);
+        if (currentSessionId === sessionId) {
+          setCurrentSessionId(filtered.length > 0 ? filtered[0].id : null);
+        }
+        return filtered;
+      });
+    }
+  };
 
   // Speech Recognition Setup
   useEffect(() => {
@@ -136,17 +239,17 @@ export const Dashboard: React.FC<DashboardProps> = ({
   }, [stats.percentage]);
 
   const handleSendMessage = async () => {
-    if (!chatInput.trim() || isChatLoading) return;
+    if (!chatInput.trim() || isChatLoading || !currentSessionId) return;
 
     const newMessage: ChatMessage = { role: 'user', text: chatInput };
     const newHistory = [...chatMessages, newMessage];
-    setChatMessages(newHistory);
+    updateSessionMessages(currentSessionId, newHistory);
     setChatInput('');
     setIsChatLoading(true);
 
     try {
       const aiResponse = await chatWithGemini(chatMessages, chatInput);
-      setChatMessages([...newHistory, { role: 'ai', text: aiResponse }]);
+      updateSessionMessages(currentSessionId, [...newHistory, { role: 'ai', text: aiResponse }]);
     } catch (e) {
       console.error(e);
     } finally {
@@ -155,8 +258,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
   };
 
   const handleResetChat = () => {
-    if (window.confirm('Are you sure you want to clear the chat history?')) {
-      setChatMessages([]);
+    if (!currentSessionId) return;
+    if (window.confirm('Are you sure you want to clear this conversation?')) {
+      updateSessionMessages(currentSessionId, []);
       setLastSummaryIndex(null);
       setSavedSummaryIndex(null);
       setShowSaveSuccess(false);
@@ -168,12 +272,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [showSaveSuccess, setShowSaveSuccess] = useState(false);
 
   const handleGenerateSummary = async () => {
-    if (chatMessages.length === 0) return;
+    if (chatMessages.length === 0 || !currentSessionId) return;
     setIsChatLoading(true);
     try {
       const summary = await generateDailySummary(chatMessages);
       const newMessages = [...chatMessages, { role: 'ai' as const, text: summary }];
-      setChatMessages(newMessages);
+      updateSessionMessages(currentSessionId, newMessages);
       setLastSummaryIndex(newMessages.length - 1);
     } catch (e) {
       console.error(e);
@@ -351,24 +455,40 @@ export const Dashboard: React.FC<DashboardProps> = ({
           {/* Chat with the Fox Card */}
           <div className="glass-card p-6 rounded-[2rem] relative group border border-white/10 transition-all duration-500 min-h-[500px]">
             <div className="flex items-center justify-between mb-5 border-b border-white/5 pb-4">
-              <div className="flex items-center gap-4">
+              <div className="flex items-center gap-4 flex-1">
                 <div className="w-10 h-10 rounded-2xl bg-indigo-500/30 text-indigo-100 flex items-center justify-center border border-white/10">
                   <i className="fas fa-comments"></i>
                 </div>
-                <div>
+                <div className="flex-1">
                    <h3 className="font-medium text-amber-50 text-lg handwriting tracking-wide text-2xl">
-                     Chat with the Fox
+                     {currentSession?.title || "Chat with the Fox"}
                    </h3>
                    <p className="text-xs text-amber-100/50">
-                     Discovering thoughts together...
+                     {chatMessages.length > 0 ? `${chatMessages.length} messages` : "Discovering thoughts together..."}
                    </p>
                 </div>
               </div>
               <div className="flex gap-2">
                 <button
+                  onClick={() => setShowSessionList(!showSessionList)}
+                  className="px-3 py-1.5 rounded-full text-xs font-bold transition-all flex items-center gap-2 border bg-white/5 text-slate-400 border-white/5 hover:bg-white/10 hover:text-indigo-400"
+                  title="Conversations"
+                >
+                  <i className="fas fa-list"></i>
+                  Conversations
+                </button>
+                <button
+                  onClick={createNewSession}
+                  className="px-3 py-1.5 rounded-full text-xs font-bold transition-all flex items-center gap-2 border bg-indigo-500/20 text-indigo-100 border-indigo-500/20 hover:bg-indigo-500/30"
+                  title="New Chat"
+                >
+                  <i className="fas fa-plus"></i>
+                  New
+                </button>
+                <button
                   onClick={handleResetChat}
                   className="px-2.5 py-1.5 rounded-full text-xs font-bold transition-all flex items-center gap-2 border bg-white/5 text-slate-400 border-white/5 hover:bg-white/10 hover:text-rose-400"
-                  title="Reset Chat"
+                  title="Clear Chat"
                 >
                   <i className="fas fa-trash-alt"></i>
                 </button>
@@ -382,6 +502,62 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </button>
               </div>
             </div>
+
+            {/* Session List Sidebar */}
+            {showSessionList && (
+              <div className="absolute right-0 top-20 z-50 w-64 bg-black/90 backdrop-blur-xl rounded-2xl border border-white/10 shadow-2xl max-h-[400px] overflow-y-auto custom-scrollbar">
+                <div className="p-3 border-b border-white/5">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs font-bold text-amber-100/70 uppercase tracking-wider">Conversations</span>
+                    <button
+                      onClick={() => setShowSessionList(false)}
+                      className="w-6 h-6 flex items-center justify-center rounded-lg bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white transition-all"
+                    >
+                      <i className="fas fa-times text-xs"></i>
+                    </button>
+                  </div>
+                </div>
+                <div className="p-2 space-y-1">
+                  {chatSessions.map((session) => (
+                    <div
+                      key={session.id}
+                      className={`p-3 rounded-xl cursor-pointer transition-all group ${
+                        currentSessionId === session.id
+                          ? 'bg-indigo-500/20 border border-indigo-500/30'
+                          : 'bg-white/5 border border-transparent hover:bg-white/10'
+                      }`}
+                      onClick={() => {
+                        setCurrentSessionId(session.id);
+                        setShowSessionList(false);
+                        setLastSummaryIndex(null);
+                        setSavedSummaryIndex(null);
+                      }}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex-1 min-w-0">
+                          <div className="text-sm font-medium text-amber-50 truncate">{session.title}</div>
+                          <div className="text-xs text-amber-100/50 mt-1">
+                            {session.messages.length} messages
+                          </div>
+                          <div className="text-[10px] text-amber-100/30 mt-1">
+                            {new Date(session.updatedAt).toLocaleDateString()}
+                          </div>
+                        </div>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteSession(session.id);
+                          }}
+                          className="opacity-0 group-hover:opacity-100 w-6 h-6 flex items-center justify-center rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-400 transition-all"
+                        >
+                          <i className="fas fa-trash-alt text-xs"></i>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="relative h-full">
               <div className="flex flex-col h-[400px]">

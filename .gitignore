@@ -23,3 +23,7 @@ dist-ssr
 *.sln
 *.sw?
 .vercel
+.cursor/commands/skills-register-idkey.md
+.cursor/commands/skills-register-errcode.md
+.cursor/commands/skills-drawio-diagrams.md
+.cursor/commands/skills-gen-contract.md

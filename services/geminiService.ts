@@ -1,5 +1,5 @@
 import { GoogleGenAI } from "@google/genai";
-import { LifeStats } from "../types";
+import { LifeStats, ChatMessage } from "../types";
 
 const apiKey = process.env.API_KEY || '';
 const ai = new GoogleGenAI({ apiKey });
@@ -36,11 +36,6 @@ export const generateLifeReflection = async (name: string, stats: LifeStats): Pr
     return "时光荏苒，岁月如梭。每一个今天都是余生中最年轻的一天。";
   }
 };
-
-export interface ChatMessage {
-  role: 'user' | 'ai';
-  text: string;
-}
 
 export const chatWithGemini = async (history: ChatMessage[], userMessage: string): Promise<string> => {
   if (!apiKey) return "（AI服务未配置）";
