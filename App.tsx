@@ -8,6 +8,7 @@ import { Dashboard } from './components/Dashboard';
 import { LifeGrid } from './components/LifeGrid';
 import { NoteModal } from './components/NoteModal';
 import { ReflectionListModal } from './components/ReflectionListModal';
+import { ArticleView } from './components/ArticleView';
 import { UserSettings, LifeStats, ViewMode, NoteMap, SavedReflection } from './types';
 import { DEFAULT_BIRTH_DATE, DEFAULT_LIFE_EXPECTANCY, DEFAULT_NAME } from './constants';
 import { generateLifeReflection } from './services/geminiService';
@@ -371,6 +372,13 @@ const App: React.FC = () => {
           <span className="text-[10px] font-medium">时光格</span>
         </button>
         <button
+          onClick={() => setCurrentView(ViewMode.ARTICLES)}
+          className={`flex flex-col items-center gap-1 transition-all duration-300 ${currentView === ViewMode.ARTICLES ? 'text-amber-400 scale-110 drop-shadow-[0_0_8px_rgba(251,191,36,0.5)]' : 'text-slate-400'}`}
+        >
+          <i className="fas fa-book-open text-lg"></i>
+          <span className="text-[10px] font-medium">文章</span>
+        </button>
+        <button
            onClick={() => setShowSettings(true)}
            className="flex flex-col items-center gap-1 text-slate-400 active:text-indigo-300 transition-all"
         >
@@ -400,6 +408,12 @@ const App: React.FC = () => {
           >
             Life Grid
           </button>
+          <button
+            onClick={() => setCurrentView(ViewMode.ARTICLES)}
+            className={`px-6 py-2 rounded-lg text-sm font-medium transition-all duration-300 ${currentView === ViewMode.ARTICLES ? 'bg-amber-500/80 text-white shadow-lg shadow-amber-500/20' : 'text-slate-400 hover:text-white hover:bg-white/5'}`}
+          >
+            Articles
+          </button>
         </div>
         <button
           onClick={() => setShowSettings(true)}
@@ -425,7 +439,7 @@ const App: React.FC = () => {
               onOpenReflectionList={() => setShowReflectionList(true)}
             />
           </div>
-        ) : (
+        ) : currentView === ViewMode.GRID ? (
           <div className="h-[calc(100vh-140px)] animate-fade-in-up">
              <LifeGrid
                stats={stats}
@@ -434,7 +448,11 @@ const App: React.FC = () => {
                onWeekClick={setSelectedWeekStart}
              />
           </div>
-        )}
+        ) : currentView === ViewMode.ARTICLES ? (
+          <div className="animate-fade-in-up">
+            <ArticleView userId={session.user.id} />
+          </div>
+        ) : null}
       </main>
 
     </div>
