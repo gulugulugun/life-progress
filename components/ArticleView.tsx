@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { supabase } from '../services/supabaseClient';
-import { analyzeArticleWithAI, scrapeArticleContent } from '../services/articleService';
+import { analyzeArticleWithAI, scrapeArticleContent, fetchArticlesFromRSS, FetchedArticle } from '../services/articleService';
 import type { Article, ArticleAnalysis, ChatMessage, SavedSummary } from '../types';
 
 interface ArticleViewProps {
@@ -15,6 +15,9 @@ export const ArticleView: React.FC<ArticleViewProps> = ({ userId }) => {
   const [message, setMessage] = useState('');
   const [showAddDialog, setShowAddDialog] = useState(false);
   const [selectedArticle, setSelectedArticle] = useState<Article | null>(null);
+  const [fetching, setFetching] = useState(false);
+  const [fetchedArticles, setFetchedArticles] = useState<FetchedArticle[]>([]);
+  const [showFetchResult, setShowFetchResult] = useState(false);
 
   useEffect(() => {
     loadArticles();
@@ -22,10 +25,11 @@ export const ArticleView: React.FC<ArticleViewProps> = ({ userId }) => {
 
   const loadArticles = async () => {
     setLoading(true);
+    // 查询用户文章和公共文章（user_id 为空的 RSS 抓取文章）
     const { data, error } = await supabase
       .from('articles')
       .select('*')
-      .eq('user_id', userId)
+      .or(`user_id.eq.${userId},user_id.is.null`)
       .order('created_at', { ascending: false });
 
     if (error) {
@@ -60,6 +64,53 @@ export const ArticleView: React.FC<ArticleViewProps> = ({ userId }) => {
 
   const handleSaveComplete = () => {
     loadArticles();
+  };
+
+  const handleFetchArticles = async () => {
+    setFetching(true);
+    setMessage('');
+    
+    try {
+      const result = await fetchArticlesFromRSS();
+      if (result.success) {
+        if (result.newCount > 0) {
+          setFetchedArticles(result.articles);
+          setShowFetchResult(true);
+          setMessage(`✅ 成功抓取 ${result.newCount} 篇新文章`);
+        } else {
+          setMessage('📭 没有新文章');
+        }
+      } else {
+        setMessage(`❌ ${result.error || '抓取失败'}`);
+      }
+    } catch (error: any) {
+      setMessage(`❌ ${error.message || '抓取失败'}`);
+    }
+    
+    setFetching(false);
+  };
+
+  const handleCloseFetchResult = () => {
+    setShowFetchResult(false);
+    setFetchedArticles([]);
+    loadArticles();
+  };
+
+  const handleAnalyzeFromFetch = (article: FetchedArticle) => {
+    // 转换为 Article 类型并打开分析弹窗
+    const fullArticle: Article = {
+      id: article.id,
+      user_id: userId,
+      title: article.title,
+      link: article.link,
+      source: article.source,
+      pub_date: article.pub_date,
+      content: null,
+      saved_summary: null,
+      created_at: new Date().toISOString(),
+    };
+    setShowFetchResult(false);
+    setSelectedArticle(fullArticle);
   };
 
   const filteredArticles = articles.filter(article => {
@@ -112,13 +163,32 @@ export const ArticleView: React.FC<ArticleViewProps> = ({ userId }) => {
             已保存 ({stats.saved})
           </button>
         </div>
-        <button
-          onClick={() => setShowAddDialog(true)}
-          className="px-5 py-2.5 bg-gradient-to-r from-amber-500 to-orange-500 text-white rounded-xl font-medium hover:from-amber-600 hover:to-orange-600 transition-all shadow-lg shadow-amber-500/20"
-        >
-          <i className="fas fa-plus mr-2"></i>
-          添加文章
-        </button>
+        <div className="flex gap-2">
+          <button
+            onClick={handleFetchArticles}
+            disabled={fetching}
+            className="px-5 py-2.5 bg-gradient-to-r from-violet-500 to-purple-500 text-white rounded-xl font-medium hover:from-violet-600 hover:to-purple-600 transition-all shadow-lg shadow-violet-500/20 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+          >
+            {fetching ? (
+              <>
+                <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
+                抓取中...
+              </>
+            ) : (
+              <>
+                <i className="fas fa-rss"></i>
+                抓取文章
+              </>
+            )}
+          </button>
+          <button
+            onClick={() => setShowAddDialog(true)}
+            className="px-5 py-2.5 bg-gradient-to-r from-amber-500 to-orange-500 text-white rounded-xl font-medium hover:from-amber-600 hover:to-orange-600 transition-all shadow-lg shadow-amber-500/20"
+          >
+            <i className="fas fa-plus mr-2"></i>
+            添加文章
+          </button>
+        </div>
       </div>
 
       {message && (
@@ -158,8 +228,20 @@ export const ArticleView: React.FC<ArticleViewProps> = ({ userId }) => {
       {selectedArticle && createPortal(
         <AnalysisDialog
           article={selectedArticle}
-          onClose={() => setSelectedArticle(null)}
+          onClose={() => {
+            setSelectedArticle(null);
+            loadArticles(); // 关闭时刷新列表，确保已读状态同步
+          }}
           onSave={handleSaveComplete}
+        />,
+        document.body
+      )}
+
+      {showFetchResult && createPortal(
+        <FetchResultDialog
+          articles={fetchedArticles}
+          onClose={handleCloseFetchResult}
+          onAnalyze={handleAnalyzeFromFetch}
         />,
         document.body
       )}
@@ -184,8 +266,20 @@ const ArticleCard: React.FC<{
   const isSaved = !!article.saved_summary;
 
   return (
-    <div className={`glass-card rounded-xl p-5 transition-all ${isSaved ? 'border-emerald-400/30' : ''}`}>
-      <div className="flex items-start justify-between gap-3">
+    <div className={`glass-card rounded-2xl p-6 transition-all relative group hover:translate-y-[-2px] ${
+      article.is_read ? 'bg-emerald-500/[0.02] border-emerald-500/10' : 'border-white/5'
+    } ${isSaved ? 'ring-1 ring-emerald-400/20' : ''}`}>
+      {/* 已读标记 - 更加高级的印章感设计 */}
+      {article.is_read && (
+        <div className="absolute -top-2.5 -right-2.5 w-8 h-8 z-30 flex items-center justify-center animate-in zoom-in duration-500">
+          <div className="absolute inset-0 bg-emerald-500 rounded-full blur-[8px] opacity-40 group-hover:opacity-60 transition-opacity"></div>
+          <div className="relative w-full h-full bg-gradient-to-br from-emerald-400 via-emerald-500 to-emerald-600 rounded-full flex items-center justify-center shadow-xl border-[3px] border-[#0f172a] transform group-hover:rotate-12 transition-transform duration-300">
+            <i className="fas fa-check text-[12px] text-white drop-shadow-md"></i>
+          </div>
+        </div>
+      )}
+      
+      <div className="flex items-start justify-between gap-4">
         <h3 className="flex-1 text-lg font-semibold text-amber-100 line-clamp-2">{article.title}</h3>
         {isSaved && (
           <span className="shrink-0 px-2 py-1 text-xs rounded-full font-medium bg-emerald-500/20 text-emerald-300 flex items-center gap-1">
@@ -469,12 +563,15 @@ const AnalysisDialog: React.FC<{
   onSave: () => void;
 }> = ({ article, onClose, onSave }) => {
   const [loading, setLoading] = useState(false);
+  const [scraping, setScraping] = useState(false);
   const [content, setContent] = useState<string>(article.content || '');
   const [analysis, setAnalysis] = useState<ArticleAnalysis | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [markingRead, setMarkingRead] = useState(false);
+  const [isRead, setIsRead] = useState(article.is_read || false);
   const [error, setError] = useState<string | null>(null);
   const [showContentInput, setShowContentInput] = useState(!article.saved_summary && !article.content);
   const chatEndRef = useRef<HTMLDivElement>(null);
@@ -490,8 +587,43 @@ const AnalysisDialog: React.FC<{
     } else if (article.content && !analysis) {
       // 如果有内容但没有分析结果，自动开始分析
       autoAnalyze();
+    } else if (!article.content && article.link && !scraping) {
+      // 如果没有内容但有链接，自动抓取
+      autoScrape();
     }
   }, [article.saved_summary, article.content]);
+
+  const autoScrape = async () => {
+    if (!article.link) return;
+    
+    setScraping(true);
+    setError(null);
+
+    try {
+      const result = await scrapeArticleContent(article.link);
+      if (result.content) {
+        setContent(result.content);
+        // 抓取成功后自动开始分析
+        setLoading(true);
+        setScraping(false);
+        
+        const analysisResult = await analyzeArticleWithAI(article.title, result.content);
+        setAnalysis(analysisResult);
+        setShowContentInput(false);
+        
+        // 保存内容到数据库
+        await supabase.from('articles').update({ content: result.content }).eq('id', article.id);
+      } else {
+        setError('无法抓取文章内容，请手动粘贴');
+        setShowContentInput(true);
+      }
+    } catch (e: any) {
+      setError(e.message || '抓取失败，请手动粘贴内容');
+      setShowContentInput(true);
+    }
+    setScraping(false);
+    setLoading(false);
+  };
 
   const autoAnalyze = async () => {
     if (!article.content) return;
@@ -556,7 +688,8 @@ const AnalysisDialog: React.FC<{
     setSaving(true);
 
     const savedSummary: SavedSummary = { ...analysis, saved_at: new Date().toISOString() };
-    const { error } = await supabase.from('articles').update({ saved_summary: savedSummary }).eq('id', article.id);
+    // 保存时同时标记为已读
+    const { error } = await supabase.from('articles').update({ saved_summary: savedSummary, is_read: true }).eq('id', article.id);
 
     setSaving(false);
     if (error) {
@@ -564,6 +697,17 @@ const AnalysisDialog: React.FC<{
     } else {
       onSave();
       onClose();
+    }
+  };
+
+  const handleMarkRead = async () => {
+    setMarkingRead(true);
+    const { error } = await supabase.from('articles').update({ is_read: true }).eq('id', article.id);
+    setMarkingRead(false);
+    if (error) {
+      setError('标记失败');
+    } else {
+      setIsRead(true);
     }
   };
 
@@ -613,6 +757,20 @@ const AnalysisDialog: React.FC<{
                 >
                   <i className="fas fa-bolt mr-2"></i> 启动 AI 深度解析
                 </button>
+              </div>
+            )}
+
+            {scraping && (
+              <div className="flex flex-col items-center justify-center py-24 animate-pulse">
+                <div className="relative w-20 h-20">
+                  <div className="absolute inset-0 rounded-full border-4 border-violet-400/10 border-t-violet-400 animate-spin"></div>
+                  <div className="absolute inset-4 rounded-full border-4 border-purple-400/10 border-b-purple-400 animate-spin-slow"></div>
+                  <div className="absolute inset-0 flex items-center justify-center">
+                    <i className="fas fa-download text-2xl text-violet-400"></i>
+                  </div>
+                </div>
+                <p className="mt-8 text-xl font-medium text-violet-100/80 tracking-tight">正在抓取原文内容...</p>
+                <p className="mt-2 text-sm text-violet-200/30">从微信公众号获取文章</p>
               </div>
             )}
 
@@ -834,6 +992,25 @@ const AnalysisDialog: React.FC<{
             >
               关闭
             </button>
+            {analysis && !isRead && (
+              <button
+                onClick={handleMarkRead}
+                disabled={markingRead}
+                className="px-6 py-3 bg-white/10 text-slate-300 hover:bg-white/20 hover:text-white rounded-xl font-bold text-sm hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50 transition-all flex items-center gap-2 uppercase tracking-wider border border-white/10"
+              >
+                {markingRead ? (
+                  <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
+                ) : (
+                  <i className="fas fa-check"></i>
+                )}
+                {markingRead ? '处理中...' : '已读'}
+              </button>
+            )}
+            {isRead && (
+              <span className="px-6 py-3 text-emerald-400 font-bold text-sm flex items-center gap-2 uppercase tracking-wider">
+                <i className="fas fa-check-circle"></i> 已标记为已读
+              </span>
+            )}
             {analysis && !article.saved_summary && (
               <button
                 onClick={handleSave}
@@ -848,6 +1025,139 @@ const AnalysisDialog: React.FC<{
                 {saving ? 'Saving...' : '保存至永久收藏'}
               </button>
             )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// 抓取结果预览弹窗
+const FetchResultDialog: React.FC<{
+  articles: FetchedArticle[];
+  onClose: () => void;
+  onAnalyze: (article: FetchedArticle) => void;
+}> = ({ articles, onClose, onAnalyze }) => {
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+
+  const toggleSelect = (id: string) => {
+    const newSet = new Set(selectedIds);
+    if (newSet.has(id)) {
+      newSet.delete(id);
+    } else {
+      newSet.add(id);
+    }
+    setSelectedIds(newSet);
+  };
+
+  const toggleSelectAll = () => {
+    if (selectedIds.size === articles.length) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(articles.map(a => a.id)));
+    }
+  };
+
+  const formatDate = (dateStr: string | null) => {
+    if (!dateStr) return '';
+    const date = new Date(dateStr);
+    return date.toLocaleDateString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  };
+
+  return (
+    <div className="fixed inset-0 bg-black/80 backdrop-blur-xl z-50 flex items-center justify-center p-4">
+      <div className="bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 rounded-3xl w-full max-w-3xl max-h-[85vh] flex flex-col border border-white/10 shadow-2xl">
+        {/* 头部 */}
+        <div className="px-8 py-6 border-b border-white/10 flex items-center justify-between">
+          <div>
+            <h2 className="text-xl font-bold text-white">抓取结果</h2>
+            <p className="text-slate-400 text-sm mt-1">共抓取 {articles.length} 篇新文章，点击文章进行 AI 分析</p>
+          </div>
+          <button onClick={onClose} className="p-2 hover:bg-white/10 rounded-xl transition-colors">
+            <i className="fas fa-times text-slate-400 text-lg"></i>
+          </button>
+        </div>
+
+        {/* 工具栏 */}
+        <div className="px-8 py-3 border-b border-white/5 flex items-center justify-between bg-white/[0.02]">
+          <label className="flex items-center gap-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={selectedIds.size === articles.length && articles.length > 0}
+              onChange={toggleSelectAll}
+              className="w-4 h-4 rounded border-slate-600 bg-slate-700 text-violet-500 focus:ring-violet-500"
+            />
+            <span className="text-sm text-slate-400">
+              {selectedIds.size > 0 ? `已选择 ${selectedIds.size} 篇` : '全选'}
+            </span>
+          </label>
+          <div className="text-xs text-slate-500">
+            按来源分组显示
+          </div>
+        </div>
+
+        {/* 文章列表 */}
+        <div className="flex-1 overflow-y-auto p-4">
+          {articles.length === 0 ? (
+            <div className="text-center py-16">
+              <i className="fas fa-inbox text-4xl text-slate-600 mb-4"></i>
+              <p className="text-slate-500">没有新文章</p>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {articles.map((article) => (
+                <div
+                  key={article.id}
+                  className="group flex items-center gap-4 p-4 rounded-xl hover:bg-white/5 transition-all cursor-pointer border border-transparent hover:border-white/10"
+                  onClick={() => onAnalyze(article)}
+                >
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.has(article.id)}
+                    onChange={(e) => {
+                      e.stopPropagation();
+                      toggleSelect(article.id);
+                    }}
+                    onClick={(e) => e.stopPropagation()}
+                    className="w-4 h-4 rounded border-slate-600 bg-slate-700 text-violet-500 focus:ring-violet-500 flex-shrink-0"
+                  />
+                  <div className="flex-1 min-w-0">
+                    <h3 className="text-white font-medium truncate group-hover:text-violet-300 transition-colors">
+                      {article.title}
+                    </h3>
+                    <div className="flex items-center gap-3 mt-1">
+                      <span className="text-xs px-2 py-0.5 rounded-full bg-violet-500/20 text-violet-300">
+                        {article.source}
+                      </span>
+                      <span className="text-xs text-slate-500">
+                        {formatDate(article.pub_date)}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <span className="text-xs text-violet-400 flex items-center gap-1">
+                      <i className="fas fa-brain"></i>
+                      分析
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* 底部 */}
+        <div className="px-8 py-5 border-t border-white/10 bg-white/[0.02] flex items-center justify-between">
+          <p className="text-xs text-slate-500">
+            点击文章标题可直接进行 AI 分析
+          </p>
+          <div className="flex gap-3">
+            <button
+              onClick={onClose}
+              className="px-6 py-2.5 text-slate-400 hover:text-white hover:bg-white/5 rounded-xl transition-all font-medium"
+            >
+              关闭
+            </button>
           </div>
         </div>
       </div>

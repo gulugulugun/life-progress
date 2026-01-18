@@ -43,6 +43,7 @@ export interface Article {
   pub_date: string | null;
   content?: string;
   saved_summary: SavedSummary | null;
+  is_read?: boolean;
   created_at: string;
 }
 

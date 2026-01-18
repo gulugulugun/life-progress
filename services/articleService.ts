@@ -7,7 +7,57 @@ export interface ArticleMetadata {
   pubDate: string | null;
 }
 
+export interface FetchedArticle {
+  id: string;
+  title: string;
+  link: string;
+  source: string;
+  pub_date: string | null;
+}
+
+export interface FetchArticlesResult {
+  success: boolean;
+  newCount: number;
+  results: { name: string; count: number; error?: string }[];
+  articles: FetchedArticle[];
+  error?: string;
+}
+
 const API_BASE = '/api';
+
+// 批量从 RSS 订阅源抓取文章
+export async function fetchArticlesFromRSS(): Promise<FetchArticlesResult> {
+  try {
+    const response = await fetch(`${API_BASE}/fetch-articles`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+    });
+    
+    if (!response.ok) {
+      const errorData = await response.json();
+    return {
+      success: false,
+      newCount: 0,
+      results: [],
+      articles: [],
+      error: errorData.error || `请求失败: ${response.status}`
+    };
+    }
+    
+    return await response.json();
+  } catch (error: any) {
+    console.error('批量抓取文章错误:', error);
+    return {
+      success: false,
+      newCount: 0,
+      results: [],
+      articles: [],
+      error: error.message || '网络请求失败'
+    };
+  }
+}
 
 // 抓取文章内容（调用 BFF）
 export async function scrapeArticleContent(url: string): Promise<{ content: string | null; metadata: ArticleMetadata }> {
